@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Futuristic Pong - Hand Controlled</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Hand Tracking Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous"></script>
+    
+    <style>
+        :root {
+            --glow-color: #00ffff;
+            --bg-color: #0d0d1a;
+            --text-color: #e0e0ff;
+            --paddle-color: #ffffff;
+            --ball-color: #ffffff;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Orbitron', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        .main-layout {
+            display: flex;
+            gap: 40px;
+            align-items: flex-start;
+            padding: 20px;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+            padding: 20px;
+            border-radius: 20px;
+            background: rgba(10, 25, 47, 0.5);
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.2), inset 0 0 20px rgba(0, 255, 255, 0.1);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+        }
+        
+        .camera-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            padding: 15px;
+            border-radius: 20px;
+            background: rgba(10, 25, 47, 0.5);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.1);
+        }
+        
+        .camera-container h2 {
+            margin: 0;
+            font-size: 1.2rem;
+            text-shadow: 0 0 5px var(--glow-color);
+        }
+
+        .score-board {
+            display: flex;
+            justify-content: space-around;
+            width: 100%;
+            font-size: 3rem;
+            font-weight: 700;
+            text-shadow: 0 0 5px var(--glow-color), 0 0 10px var(--glow-color), 0 0 20px var(--glow-color);
+            animation: pulse-glow 2s infinite alternate;
+        }
+
+        #pongCanvas {
+            background-color: transparent;
+            border: 2px solid var(--glow-color);
+            box-shadow: 0 0 15px var(--glow-color), inset 0 0 10px rgba(0, 255, 255, 0.2);
+            border-radius: 15px;
+            display: block;
+        }
+        
+        #cameraFeedCanvas {
+            border-radius: 10px;
+            /* Flip the camera feed horizontally for a mirror effect */
+            transform: scaleX(-1);
+            width: 320px;
+            height: 180px;
+        }
+
+        .loader-container {
+            position: absolute;
+            inset: 0;
+            background: rgba(13, 13, 26, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            color: var(--text-color);
+            text-align: center;
+        }
+
+        .loader {
+            border: 8px solid rgba(0, 255, 255, 0.2);
+            border-top-color: var(--glow-color);
+            border-radius: 50%;
+            width: 80px;
+            height: 80px;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        @keyframes pulse-glow {
+            from {
+                text-shadow: 0 0 5px var(--glow-color), 0 0 10px var(--glow-color), 0 0 20px var(--glow-color);
+            }
+            to {
+                text-shadow: 0 0 10px var(--glow-color), 0 0 20px var(--glow-color), 0 0 30px var(--glow-color);
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div id="loader-container">
+    <div class="loader"></div>
+    <p style="font-size: 1.5rem; text-shadow: 0 0 5px var(--glow-color);">Loading Hand Tracking Model...</p>
+    <p>Please allow camera access.</p>
+</div>
+
+<div class="main-layout">
+    <div class="game-container">
+        <div class="score-board">
+            <span id="player-score">0</span>
+            <span id="ai-score">0</span>
+        </div>
+        <canvas id="pongCanvas"></canvas>
+    </div>
+    <div class="camera-container">
+        <h2>CAMERA FEED</h2>
+        <canvas id="cameraFeedCanvas"></canvas>
+    </div>
+</div>
+
+<!-- Hidden video element for MediaPipe -->
+<video id="input_video" style="display: none;"></video>
+
+<script>
+    // --- DOM Elements ---
+    const pongCanvas = document.getElementById('pongCanvas');
+    const pongCtx = pongCanvas.getContext('2d');
+    const playerScoreEl = document.getElementById('player-score');
+    const aiScoreEl = document.getElementById('ai-score');
+    const videoElement = document.getElementById('input_video');
+    const cameraFeedCanvas = document.getElementById('cameraFeedCanvas');
+    const cameraFeedCtx = cameraFeedCanvas.getContext('2d');
+    const loaderContainer = document.getElementById('loader-container');
+
+
+    // --- Game Constants ---
+    const PADDLE_WIDTH = 15;
+    const PADDLE_HEIGHT = 100;
+    const BALL_RADIUS = 10;
+    const GLOW_COLOR = getComputedStyle(document.documentElement).getPropertyValue('--glow-color').trim();
+
+    let canvasWidth, canvasHeight;
+
+    // --- Game Objects ---
+    let player = { x: 0, y: 0, width: PADDLE_WIDTH, height: PADDLE_HEIGHT, score: 0 };
+    let ai = { x: 0, y: 0, width: PADDLE_WIDTH, height: PADDLE_HEIGHT, score: 0 };
+    let ball = { x: 0, y: 0, radius: BALL_RADIUS, speed: 7, velocityX: 5, velocityY: 5 };
+    let particles = [];
+
+    // --- Particle Class for Special Effects ---
+    class Particle {
+        constructor(x, y, color) {
+            this.x = x; this.y = y; this.color = color;
+            this.radius = Math.random() * 3 + 1;
+            this.velocityX = (Math.random() - 0.5) * 8;
+            this.velocityY = (Math.random() - 0.5) * 8;
+            this.alpha = 1; this.decay = 0.02;
+        }
+        update() {
+            this.x += this.velocityX; this.y += this.velocityY; this.alpha -= this.decay;
+        }
+        draw() {
+            pongCtx.save();
+            pongCtx.globalAlpha = this.alpha;
+            pongCtx.beginPath();
+            pongCtx.arc(this.x, this.y, this.radius, 0, Math.PI * 2, false);
+            pongCtx.fillStyle = this.color; pongCtx.shadowColor = this.color;
+            pongCtx.shadowBlur = 10; pongCtx.fill();
+            pongCtx.restore();
+        }
+    }
+
+    // --- Game Functions ---
+    function resizeCanvas() {
+        const availableHeight = window.innerHeight * 0.8;
+        const aspectRatio = 16 / 9;
+        pongCanvas.height = availableHeight;
+        pongCanvas.width = availableHeight * aspectRatio;
+        
+        canvasWidth = pongCanvas.width;
+        canvasHeight = pongCanvas.height;
+
+        // Set camera feed canvas dimensions
+        cameraFeedCanvas.width = 320;
+        cameraFeedCanvas.height = 180;
+        
+        resetGameElements();
+    }
+    
+    function resetGameElements() {
+        player.x = 10;
+        player.y = (canvasHeight - PADDLE_HEIGHT) / 2;
+        ai.x = canvasWidth - PADDLE_WIDTH - 10;
+        ai.y = (canvasHeight - PADDLE_HEIGHT) / 2;
+        resetBall();
+    }
+
+    function resetBall() {
+        ball.x = canvasWidth / 2;
+        ball.y = canvasHeight / 2;
+        ball.speed = 7;
+        ball.velocityX = (ball.velocityX > 0 ? -1 : 1) * 5;
+        ball.velocityY = (Math.random() > 0.5 ? 1 : -1) * 5;
+    }
+
+    function drawGlowingRect(x, y, w, h, color) {
+        pongCtx.fillStyle = color;
+        pongCtx.shadowColor = GLOW_COLOR;
+        pongCtx.shadowBlur = 20;
+        pongCtx.fillRect(x, y, w, h);
+        pongCtx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg-color').trim();
+        pongCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
+    }
+
+    function drawGlowingCircle(x, y, r, color) {
+        pongCtx.beginPath();
+        pongCtx.arc(x, y, r, 0, Math.PI * 2, false);
+        pongCtx.fillStyle = color;
+        pongCtx.shadowColor = GLOW_COLOR;
+        pongCtx.shadowBlur = 15;
+        pongCtx.fill();
+    }
+
+    function drawNet() {
+        pongCtx.beginPath();
+        pongCtx.setLineDash([10, 15]);
+        pongCtx.moveTo(canvasWidth / 2, 0);
+        pongCtx.lineTo(canvasWidth / 2, canvasHeight);
+        pongCtx.strokeStyle = GLOW_COLOR;
+        pongCtx.lineWidth = 4;
+        pongCtx.shadowColor = GLOW_COLOR;
+        pongCtx.shadowBlur = 10;
+        pongCtx.stroke();
+        pongCtx.shadowBlur = 0;
+        pongCtx.setLineDash([]);
+    }
+
+    function createParticles(x, y) {
+        for (let i = 0; i < 30; i++) {
+            particles.push(new Particle(x, y, GLOW_COLOR));
+        }
+    }
+
+    function update() {
+        ball.x += ball.velocityX;
+        ball.y += ball.velocityY;
+
+        if (ball.y + ball.radius > canvasHeight || ball.y - ball.radius < 0) {
+            ball.velocityY = -ball.velocityY;
+        }
+
+        let hittingPaddle = (ball.x < canvasWidth / 2) ? player : ai;
+        if (collision(ball, hittingPaddle)) {
+            createParticles(ball.x, ball.y);
+            let collidePoint = (ball.y - (hittingPaddle.y + hittingPaddle.height / 2)) / (hittingPaddle.height / 2);
+            let angleRad = (Math.PI / 4) * collidePoint;
+            let direction = (ball.x < canvasWidth / 2) ? 1 : -1;
+            ball.velocityX = direction * ball.speed * Math.cos(angleRad);
+            ball.velocityY = ball.speed * Math.sin(angleRad);
+            ball.speed += 0.2;
+        }
+
+        if (ball.x - ball.radius < 0) {
+            ai.score++;
+            aiScoreEl.textContent = ai.score;
+            resetBall();
+        } else if (ball.x + ball.radius > canvasWidth) {
+            player.score++;
+            playerScoreEl.textContent = player.score;
+            resetBall();
+        }
+
+        let targetY = ball.y - ai.height / 2;
+        ai.y += (targetY - ai.y) * 0.1;
+    }
+    
+    function collision(b, p) {
+        p.top = p.y; p.bottom = p.y + p.height; p.left = p.x; p.right = p.x + p.width;
+        b.top = b.y - b.radius; b.bottom = b.y + b.radius; b.left = b.x - b.radius; b.right = b.x + b.radius;
+        return p.left < b.right && p.top < b.bottom && p.right > b.left && p.bottom > b.top;
+    }
+
+    function render() {
+        pongCtx.clearRect(0, 0, canvasWidth, canvasHeight);
+        drawNet();
+        drawGlowingRect(player.x, player.y, player.width, player.height, getComputedStyle(document.documentElement).getPropertyValue('--paddle-color').trim());
+        drawGlowingRect(ai.x, ai.y, ai.width, ai.height, getComputedStyle(document.documentElement).getPropertyValue('--paddle-color').trim());
+        drawGlowingCircle(ball.x, ball.y, ball.radius, getComputedStyle(document.documentElement).getPropertyValue('--ball-color').trim());
+        particles.forEach((p, index) => {
+            if (p.alpha <= 0) {
+                particles.splice(index, 1);
+            } else {
+                p.update();
+                p.draw();
+            }
+        });
+    }
+
+    function gameLoop() {
+        update();
+        render();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // --- MediaPipe Hand Tracking Logic ---
+    function onResults(results) {
+        // Hide loader once the model is ready
+        loaderContainer.style.display = 'none';
+
+        // Draw the camera feed onto the camera canvas
+        cameraFeedCtx.save();
+        cameraFeedCtx.clearRect(0, 0, cameraFeedCanvas.width, cameraFeedCanvas.height);
+        cameraFeedCtx.drawImage(results.image, 0, 0, cameraFeedCanvas.width, cameraFeedCanvas.height);
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const handLandmarks = results.multiHandLandmarks[0];
+            
+            // Draw landmarks and connectors on the camera feed
+            window.drawConnectors(cameraFeedCtx, handLandmarks, window.HAND_CONNECTIONS, { color: '#FFFFFF', lineWidth: 2 });
+            window.drawLandmarks(cameraFeedCtx, handLandmarks, { color: GLOW_COLOR, lineWidth: 1, radius: 3 });
+
+            // Use the Y position of the wrist (landmark 0) to control the paddle
+            const wrist = handLandmarks[0];
+            
+            // Map the normalized Y coordinate (0.0 to 1.0) to the pong canvas height
+            player.y = wrist.y * canvasHeight - (player.height / 2);
+
+            // Clamp the paddle position to stay within the canvas bounds
+            if (player.y < 0) player.y = 0;
+            if (player.y > canvasHeight - player.height) player.y = canvasHeight - player.height;
+
+        }
+        cameraFeedCtx.restore();
+    }
+
+    const hands = new window.Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`
+    });
+
+    hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+    });
+
+    hands.onResults(onResults);
+
+    const camera = new window.Camera(videoElement, {
+        onFrame: async () => {
+            await hands.send({ image: videoElement });
+        },
+        width: 640,
+        height: 360
+    });
+    camera.start();
+
+    // --- Initialize ---
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+    gameLoop();
+
+</script>
+
+</body>
+</html>
